@@ -1,3 +1,10 @@
 {
-    "vpc": "10.0.0.0/16"
+    "vpc": "10.0.0.0/16",
+    "subnets": [
+        {"name": "public-1", "range": "10.0.1.0/24"},
+        {"name": "public-2", "range": "10.0.1.128/25"},
+        {"name": "private-1", "range": "10.0.3.0/24"},
+        {"name": "private-2", "range": "192.168.0.0/24"},
+        {"name": "private-3", "range": "10.0.5.7/24"}
+    ]
 }
