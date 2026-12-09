@@ -51,6 +51,51 @@ def checksubnets(plan):
             if neta.overlaps(netb):
                 issues.append((ERROR, f"subnets {namea} overlaps subnet {nameb}"))
     return issues
+def checkrouting(plan):
+    """Check internet gateways and route tables."""
+    issues = []
+    igws = plan.get("internet_gateways", [])
+
+    if len(igws) > 1:
+        issues.append((ERROR, f"{len(igws)} internet gateways are attached. A VPC can only have one"))
+    goes_to_internet = {}  # table name -> True or False
+    for table in plan.get("route_tables", []):
+        table_name = table.get("name", "(no name)")
+        has_internet_route = False
+        for route in table.get("routes", []):
+            destination = route.get("destination", "")
+            target = route.get("target", "")
+
+            if target != "local" and target not in igws:
+                issues.append((ERROR, f"Route table '{table_name}' sends {destination} to '{target}', which does not exist"))
+
+            if destination == "0.0.0.0/0" and target in igws:
+                has_internet_route = True
+
+        goes_to_internet[table_name] = has_internet_route
+    for subnet in plan.get("subnets", []):
+        name = subnet.get("name", "(no name)")
+        is_public = subnet.get("public", False)
+        table_name = subnet.get("route_table")
+
+        if is_public and not igws:
+            issues.append((ERROR, f"Subnet '{name}' is public but there is no internet gateway"))
+
+        if table_name is None:
+            issues.append((WARNING, f"Subnet '{name}' has no route table, so its internet access cannot be checked"))
+            continue
+
+        if table_name not in goes_to_internet:
+            issues.append((ERROR, f"Subnet '{name}' uses route table '{table_name}', which is not in the plan"))
+            continue
+
+        if is_public and not goes_to_internet[table_name]:
+            issues.append((ERROR, f"Subnet '{name}' is public but route table '{table_name}' has no route to an internet gateway"))
+
+        if not is_public and goes_to_internet[table_name]:
+            issues.append((ERROR, f"Subnet '{name}' is private but route table '{table_name}' sends traffic to an internet gateway"))
+
+    return issues
 
 
 def main():
@@ -58,6 +103,7 @@ def main():
         plan=json.load(f)
     issues=checkvpcrange(plan)
     issues += checksubnets(plan)
+    issues += checkrouting(plan)
     if not issues:
         print("no problem found")
     for level, message in issues:
