@@ -4,6 +4,8 @@ ERROR="ERROR"
 WARNING="WARNING"
 MINPREFIX=16
 MAXPREFIX=28
+WORLD=["0.0.0.0/0", "::/0"]
+RISKYPORTS={22:"SSH", 3389:"RDP", 3306:"MySQL", 5432:"PostgreSQL"}
 def parsenetwork(text):
     """Turn text like '10.0.0.0/16' into a network.
     Returns (network, None) if it works, or (None, error message) if not."""
@@ -59,7 +61,7 @@ def checkrouting(plan):
     if len(igws) > 1:
         issues.append((ERROR, f"{len(igws)} internet gateways are attached. A VPC can only have one"))
     goes_to_internet = {}  # table name -> True or False
-    for table in plan.get("route_tables", []):
+    for table in plan.get("routetables", []):
         table_name = table.get("name", "(no name)")
         has_internet_route = False
         for route in table.get("routes", []):
@@ -96,14 +98,49 @@ def checkrouting(plan):
             issues.append((ERROR, f"Subnet '{name}' is private but route table '{table_name}' sends traffic to an internet gateway"))
 
     return issues
-
-
+def checksecuritygroups(plan):
+    """Check the inbound rules of every security group."""
+    issues=[]
+    groups=plan.get("securitygroups", [])
+    groupnames=[group.get("name") for group in groups]
+    seennames=set()
+    for group in groups:
+        groupname=group.get("name", "(no name)")
+        if groupname in seennames:
+            issues.append((ERROR, f"two security groups share the same name '{groupname}'"))
+        seennames.add(groupname)
+        seenrules=set()
+        allowsping=False
+        for rule in group.get("inbound", []):
+            protocol=str(rule.get("protocol", "tcp")).lower()
+            port=rule.get("port")
+            source=rule.get("source", "")
+            rulekey=(protocol, port, source)
+            if rulekey in seenrules:
+                issues.append((WARNING, f"security group {groupname} has the same rule twice ({protocol}, port {port}, from {source})"))
+            seenrules.add(rulekey)
+            if protocol in ("icmp", "all"):
+                allowsping=True
+            fromworld=source in WORLD 
+            if not fromworld and source not in groupnames:
+                net, error=parsenetwork(source)
+                if net is None:
+                    issues.append((ERROR, f"security group {groupname} has an invalid rule from source {source}: {error}"))
+                    continue
+            if fromworld and protocol =="all":
+                    issues.append((ERROR, f"security group {groupname} allows all traffic from the whole internet"))
+            elif fromworld and protocol =="tcp" and port in RISKYPORTS:
+                    issues.append((ERROR, f"security group {groupname} opens {RISKYPORTS[port]} (port {port}) to the whole internet"))
+        if not allowsping:
+            issues.append((WARNING, f"security group {groupname} has no icmp rule so ping will fail"))
+    return issues
 def main():
     with open("plan.json", encoding="utf-8") as f:
         plan=json.load(f)
     issues=checkvpcrange(plan)
     issues += checksubnets(plan)
     issues += checkrouting(plan)
+    issues += checksecuritygroups(plan)
     if not issues:
         print("no problem found")
     for level, message in issues:

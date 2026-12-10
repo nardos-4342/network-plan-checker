@@ -1,7 +1,7 @@
 {
   "vpc": "10.0.0.0/16",
   "internet_gateways": ["igw-main", "igw-extra"],
-  "route_tables": [
+  "routetables": [
     {
       "name": "rt-public",
       "routes": [
@@ -29,5 +29,28 @@
     {"name": "private-1", "range": "10.0.3.0/24", "public": false, "route_table": "rt-public"},
     {"name": "private-2", "range": "192.168.0.0/24", "public": false, "route_table": "rt-private"},
     {"name": "private-3", "range": "10.0.5.7/24", "public": false, "route_table": "rt-private"}
+  ],
+  "securitygroups": [
+    {
+      "name": "web-sg",
+      "inbound": [
+        {"protocol": "tcp", "port": 80, "source": "0.0.0.0/0"},
+        {"protocol": "tcp", "port": 22, "source": "0.0.0.0/0"}
+      ]
+    },
+    {
+      "name": "db-sg",
+      "inbound": [
+        {"protocol": "tcp", "port": 3306, "source": "web-sg"},
+        {"protocol": "icmp", "source": "10.0.0.0/16"}
+      ]
+    },
+    {
+      "name": "odd-sg",
+      "inbound": [
+        {"protocol": "tcp", "port": 443, "source": "banana"},
+        {"protocol": "all", "source": "0.0.0.0/0"}
+      ]
+    }
   ]
 }
