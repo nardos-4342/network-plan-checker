@@ -134,6 +134,53 @@ def checksecuritygroups(plan):
         if not allowsping:
             issues.append((WARNING, f"security group {groupname} has no icmp rule so ping will fail"))
     return issues
+def reservedaddresses(net):
+    """The 5 addresses AWS keeps for itself in every subnet."""
+    first=net.network_address
+    return [first, first+1, first+2, first+3, net.broadcast_address]
+def checkinstances(plan):
+    """Check every instance: its subnet, IP address, public IP and securiy groups."""
+    issues=[]
+    groupnames=[group.get("name") for group in plan.get("securitygroups", [])]
+    subnets={}
+    for subnet in plan.get("subnets", []):
+        net, error=parsenetwork(subnet.get("range", ""))
+        if net is not None:
+            subnets[subnet.get("name")]=(net, subnet.get("public", False))
+    usedips={}
+    for instance in plan.get("instances", []):
+        name=instance.get("name", "(no name)")
+        subnetname=instance.get("subnet")
+        haspublicip=instance.get("public_ip", False)
+        if subnetname not in subnets:
+            issues.append((ERROR, f"Instance {name} is in subnet {subnetname}, which is not in the plan"))
+        else:
+            net, ispublic=subnets[subnetname]
+            iptext=instance.get("private_ip")
+            if iptext:
+                try:
+                    ip=ipaddress.ip_address(iptext)
+                except ValueError:
+                    issues.append((ERROR, f"Instance {name} has an invalid private IP address: {iptext}"))
+                else:
+                    if ip not in net:
+                        issues.append((ERROR, f"Instance{name} has IP {ip}, which is outside its subnet {subentname} ({net})"))
+                    elif ip in reservedaddresses(net):
+                        issues.append((ERROR, f"Instance {name} has IP {ip}, which is reserved by AWS in subnet {subnetname}"))
+                    if ip in usedips:
+                        issues.append((ERROR, f"Instance {usedips[ip]} and {name} both use IP {ip}"))
+                    usedips[ip]=name
+            if haspublicip and not ispublic:
+                issues.append((ERROR, f"Instance {name} has a public ip but sits in private subnet {subnetname}"))
+            if ispublic and not haspublicip:
+                issues.append((WARNING, f"Instance {name} is in public subnet {subnetname} but has no public ip, so the internet can not reach it."))
+        instancegroups=instance.get("security_groups", [])
+        if not instancegroups:
+            issues.append((WARNING, f"Instance {name} has not security group."))
+        for group in instancegroups:
+            if group not in groupnames:
+                issues.append((ERROR, f"Instance {name} uses security group {group}, which is not in the plan."))
+    return issues
 def main():
     with open("plan.json", encoding="utf-8") as f:
         plan=json.load(f)
@@ -141,6 +188,7 @@ def main():
     issues += checksubnets(plan)
     issues += checkrouting(plan)
     issues += checksecuritygroups(plan)
+    issues += checkinstances(plan)
     if not issues:
         print("no problem found")
     for level, message in issues:
